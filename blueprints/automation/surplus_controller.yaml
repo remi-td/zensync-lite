@@ -1,6 +1,7 @@
 blueprint:
-  name: "ZenSync Lite: Solar Surplus Controller"
+  name: "ZenSync Lite: Solar Surplus Controller (legacy 0.1)"
   description: >
+    Legacy only. Migrate to surplus_controller_v2.yaml for signed AC feedback.
     Dynamically balances household solar surplus with Zendure battery charge and discharge limits.
 
     Simply map your Grid Power Sensor and your battery's entities (which are automatically created

@@ -8,6 +8,6 @@ services:
     volumes:
       - ./config:/config
       - ../custom_components/zensync_lite:/config/custom_components/zensync_lite
-      - ../blueprints/automation/surplus_controller.yaml:/config/blueprints/automation/zensync_lite/surplus_controller.yaml
+      - ../blueprints/automation/surplus_controller_v2.yaml:/config/blueprints/automation/zensync_lite/surplus_controller_v2.yaml
     environment:
       - TZ=Europe/Paris

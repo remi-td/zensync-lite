@@ -7,7 +7,7 @@ from typing import Any
 
 try:
     import voluptuous as vol
-    from homeassistant.core import HomeAssistant, ServiceCall
+    from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
     from homeassistant.helpers import config_validation as cv
     from homeassistant.helpers import device_registry as dr
     from homeassistant.helpers import entity_registry as er
@@ -42,6 +42,7 @@ from .const import (
     SERVICE_STOP_OUTPUT,
 )
 from .coordinator import ZendureCoordinator
+from .surplus import ACControl, Policy
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,6 +110,35 @@ def _get_coordinators_for_call(hass: HomeAssistant, call: ServiceCall) -> list[Z
 
 async def async_setup_services(hass: HomeAssistant) -> None:
     """Register all zensync_lite action services."""
+
+    async def handle_regulate_ac(call: ServiceCall) -> dict:
+        data = dict(call.data)
+        entity = data.pop("battery")
+        grid = data.pop("grid")
+        enable = data.pop("enable", "")
+        owner = data.pop("owner", "")
+        release = data.pop("release", False)
+        observe = data.pop("observe", True)
+        if (not grid.startswith("sensor.") or not entity.startswith("sensor.")
+                or type(release) is not bool or type(observe) is not bool
+                or enable and not enable.startswith(("input_boolean.", "switch."))):
+            raise ValueError("Invalid AC controller inputs")
+        entry = er.async_get(hass).async_get(entity)
+        if not entry or entry.platform != DOMAIN or entry.disabled_by is not None:
+            return {"reason": "unknown_battery", "write": "skipped"}
+        info = hass.data[DOMAIN].get(entry.config_entry_id)
+        if not info or entry.unique_id != f"{DOMAIN}_{info['coordinator'].serial}_battery_soc":
+            return {"reason": "unknown_battery", "write": "skipped"}
+        coord = info["coordinator"]
+        if coord.ac_control is None:
+            coord.ac_control = ACControl(coord)
+        return await coord.ac_control.reconcile(
+            grid, Policy(**data), enable=enable, release=release, observe=observe, owner=owner
+        )
+
+    if not hass.services.has_service(DOMAIN, "regulate_ac"):
+        options = {"supports_response": SupportsResponse.OPTIONAL} if "SupportsResponse" in globals() else {}
+        hass.services.async_register(DOMAIN, "regulate_ac", handle_regulate_ac, **options)
 
     async def handle_set_charge_limit(call: ServiceCall) -> None:
         limit = call.data[ATTR_LIMIT]
@@ -186,8 +216,9 @@ async def async_unload_services(hass: HomeAssistant) -> None:
     """Unregister all services when integration is completely unloaded."""
     domain_data = hass.data.get(DOMAIN, {})
     # Only remove services if no other config entries remain
-    if len(domain_data) <= 1:
+    if not domain_data:
         services_to_remove = [
+            "regulate_ac",
             SERVICE_SET_CHARGE_LIMIT,
             SERVICE_SET_OUTPUT_LIMIT,
             SERVICE_SET_MODE,

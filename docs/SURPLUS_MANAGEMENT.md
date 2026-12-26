@@ -1,153 +1,78 @@
-# ZenSync Lite: Solar Surplus Management & Signal Filtering Guide
+# Solar surplus controller v2
 
-This guide explains how to dynamically balance home solar surplus and grid exchange using **ZenSync Lite** and the included **Solar Surplus Controller Blueprint**, with a deep dive on **signal filtering** to eliminate battery stress and relay hunting.
+ZenSync Lite 0.2.0 includes [surplus_controller_v2.yaml](../blueprints/automation/surplus_controller_v2.yaml). The original path remains available for existing automations. Its residual-only algorithm can oscillate, so migrate explicitly.
 
----
+## Check the installation
 
-## 1. The Physical Problem: Grid & Solar "Choppiness"
+Use a SolarFlow 2400 AC or AC+ with local HTTP, volatile writes enabled and a verified AC-only connection. The integration can still monitor other models. The controller excludes hybrid devices, direct PV input and active pass-through. A home output feeding a separate backup circuit can invalidate the power balance.
 
-When balancing a home battery against a smart meter (P1 port, Shelly 3EM, DSMR), raw power readings fluctuate rapidly on a second-by-second basis due to three physical factors:
+Select a signed whole-house **net grid meter** in W that includes the battery. Check its source in Home Assistant and confirm the sign with a known household load. Select `export_positive` when exports are positive, or `import_positive` when imports are positive. Compare report cadence against the physical meter. Changing Hoymiles polling affects the grid reading only if its source depends on that integration.
 
-```
-           +-------------------------------------------------------------+
-           |                   Sources of Grid Noise                     |
-           +-------------------------------------------------------------+
-                     /                      |                      \
-                    /                       |                       \
-                   v                        v                        v
-          [Passing Clouds]         [Induction Cooktops]       [Smart Meter Rate]
-       500W-2500W solar dips    Pulsing 0W <-> 2000W bursts   Reports updates
-        lasting 5-20 seconds         every 2-4 seconds          every 1 second
-```
+Check the ZenSync Lite Grid Input Power and Home Output Power sensors during idle, charging and discharging. Confirm that the signed AC contribution equals `gridInputPower - outputHomePower` and that the net meter moves by the corresponding amount. The pack channels `outputPackPower` and `packInputPower` measure battery-side flows. Conversion losses and direct solar input can change their relationship to the AC channels. Check the [ZenSDK properties](https://github.com/Zendure/zenSDK/blob/main/docs/en_properties.md) and [example AC+ report](https://github.com/Zendure/zenSDK/issues/51).
 
-### What Happens Without Filtering?
-1. **Relay & MCU Thrashing**: The inverter receives up to 60 setpoint changes per minute.
-2. **Control Loop Disruption**: Zendure SolarFlow firmware takes **1.5 to 2.5 seconds** to switch internal relays and settle its internal control loop. Sending commands every 1–2 seconds interrupts this settling process, causing false mismatch warnings and electrical stress on internal capacitors.
-3. **Appliance "Chasing"**: When an induction cooktop pulses on for 3 seconds, the battery attempts to ramp discharge to 2000W; when it cycles off 2 seconds later, the battery attempts to drop back down. The battery is constantly chasing phantom transients.
+## Migration
 
----
+1. Save the original automation YAML, existing SOC thresholds, power limits, sign and enable settings. Check for other automation writers and device schedules. Give one automation exclusive control of the battery and meter.
+2. Install 0.2.0, restart Home Assistant and import the new blueprint under a new path. Create a separate automation with **Observation only** enabled. Keep the original running only during observation if its behavior is acceptable.
+3. Map the raw meter and Battery SOC sensor. The SOC entity identifies the device. The service reads the AC channels, limits and mode directly from the same device report. Remove the old charge, output and mode entity mappings and the `moving_average_sensor` input. Carry over your policy values explicitly.
+4. Compare proposed targets with physical readings and the original automation traces through a load change, sunset and SOC boundary. Verify firmware behavior, including zero limits, inactive limit retention, mode readback and volatile settings, before unattended use.
+5. Disable the old automation, set both limits to zero and verify both readbacks. Enable writes by clearing **Observation only**. Start with conservative caps and a supervised run. Watch a transition in each direction and check the enable switch stop. Only then restore the intended caps.
+6. For rollback, turn off the enable helper and verify both limits. Without a helper, disable the automation and manually zero both limits. Confirm the device state before handing control to another automation. Revert to observation if the AC balance or readbacks disagree.
 
-## 2. Research: Meaningful Signal Filter Values
-
-We analyzed how industry-leading smart battery controllers, inverters, and energy managers handle grid meter signal filtering:
-
-| System / Controller | Filtering Mechanism | Typical Time Window | Primary Goal |
-|---|---|---|---|
-| **Tesla Powerwall / SolarEdge** | Low-pass filter on CT meter input | **20s – 30s** | Prevent relay hunting during cloud transients |
-| **Victron ESS (Energy Storage)** | Rolling average on grid setpoint | **20s – 40s** | Stable zero-grid regulation without oscillation |
-| **EVCC (EV Charge Controller)** | Rolling mean + enable/disable delays | **30s – 60s** (delays 1–3 min) | Smooth out cooktops and avoid rapid on/off cycling |
-| **Zendure Smart CT Mode** | Internal firmware rate limiting | **7s – 10s** | Mechanical settling time for inverter stages |
-| **Home Assistant Filter Helper** | `time_simple_moving_average` | **30s – 60s** | Community standard for domestic solar surplus |
-
-### Recommended Filter Windows for Home Batteries:
-
-- **30 to 45 seconds (Recommended Sweet Spot)**:
-  - Completely eliminates induction cooktop PWM pulses (2–4s duty cycles) and micro-clouds.
-  - Retains rapid agility when someone turns on a sustained load (kettle, oven, dishwasher).
-- **60 to 90 seconds (Maximum Smoothing)**:
-  - Best for locations with partly cloudy skies and rapid light/shadow transitions throughout the day.
-- **0 seconds (Opt-Out / Instantaneous)**:
-  - Disables filtering for users who prefer raw real-time reactive control.
-
----
-
-## 3. How to Create a Moving Average Filter Helper in Home Assistant
-
-Home Assistant includes a built-in **Filter Helper** designed specifically to calculate a rolling moving average from a source sensor.
-
-### Method A: Through the Home Assistant UI (Recommended)
-
-1. In Home Assistant, navigate to **Settings > Devices & Services > Helpers**.
-2. Click **Create Helper** (bottom right).
-3. Select **Filter**.
-4. Configure:
-   - **Name**: `Grid Power 45s Moving Average`
-   - **Input Sensor**: Select your raw grid power sensor (e.g. `sensor.power_meter_active_power`).
-   - **Filter Type**: **Time-based rolling mean** (or `Moving average`).
-   - **Time Window**: `00:00:45` (45 seconds).
-   - **Precision**: `0`
-5. Click **Submit**.
-
----
-
-### Method B: Via YAML (`configuration.yaml`)
-
-Add the following block to your `configuration.yaml` and restart Home Assistant:
+Example for the reference installation, with the old 50% discharge policy and 50 W step retained. Replace entity IDs and match the actual blueprint path.
 
 ```yaml
-sensor:
-  - platform: filter
-    name: "Grid Power 45s Moving Average"
-    entity_id: sensor.power_meter_active_power  # Replace with your meter sensor
-    filters:
-      - filter: time_simple_moving_average
-        window_size: "00:00:45"
-        precision: 0
+alias: Solar surplus v2
+use_blueprint:
+  path: zensync_lite/surplus_controller_v2.yaml
+  input:
+    grid_power_sensor: sensor.power_to_grid
+    battery_soc_sensor: sensor.pantry_zendure_2400ac_battery_soc
+    sign_convention: export_positive
+    minimum_soc: 50
+    maximum_soc: 95
+    max_charge_watts: 1200
+    max_discharge_watts: 800
+    min_change_watts: 50
+    observe: true
 ```
 
----
+## Feedback and limits
 
-## 4. The ZenSync Lite Blueprint: Multi-Layer Stabilization
+With export-positive grid power G and charging-positive battery AC power B, the underlying household surplus is G + B. For example, 600 W export while charging at 200 W means 800 W available. The next target is `B + gain × (G - grid_target)`. A 200 W import while charging at 800 W calls for a reduction to 600 W at unit gain.
 
-The included blueprint ([`blueprints/automation/surplus_controller.yaml`](../blueprints/automation/surplus_controller.yaml)) provides a comprehensive 4-layer stabilization system:
+The default target is 0 W. A positive target leaves an export margin, a negative target allows import. Requested charging is bounded by the estimated surplus even with an import bias. Sampling and response delay can still cause short grid charging intervals after sudden consumption changes.
 
-```
-Raw Grid Sensor (1 Hz)
-         |
-         v
-[Layer 1: Moving Average Filter]  --> Smooths out cooktops and clouds over 45s
-         |
-         v
-[Layer 2: Step Hysteresis]        --> Ignores power drifts smaller than 30W
-         |
-         v
-[Layer 3: Mode Settle Check]      --> Confirms sustained surplus/deficit before mode flip
-         |
-         v
-[Layer 4: Update Cooldown]        --> Enforces minimum 15s between inverter writes
-         |
-         v
-Physical Zendure Inverter (Zero Flash Wear, Confirmed Write)
-```
+The default gain of 1 converged in one correction in the settled simulation. Try 0.7 if measurements are noisy or responses slow. The 50 W deadband holds balanced power, the 30 W minimum change suppresses small writes and near-zero targets idle. The default 15 s interval limits ordinary changes. A fresh import reduction or stop can bypass it. A 30 s mode dwell limits switching. Hardware underdelivery suppresses further increases.
 
-### Blueprint Entity Mapping:
+The default 15% minimum and 95% maximum are software policy. At or below the effective minimum, discharge stops. At or above the effective maximum, charging stops. The controller uses the stricter device and user boundaries and the lower of configured, model and reported power maxima. It never writes SOC settings. A 50% minimum reserves energy for later use and creates no charging demand.
 
-When creating an automation from this blueprint, all battery control entities are **already created** by the ZenSync Lite integration. You do **not** need to create any helpers, template sensors, or input numbers for your battery:
+## Meter timing
 
-| Blueprint Input Field | Required? | What to select | Auto-created by ZenSync Lite? |
-|---|---|---|---|
-| **Grid Power Sensor** | **Yes** | Your household grid meter (e.g. Shelly 3EM, P1 DSMR, Tibber Pulse) | External meter |
-| **Battery Charge Limit Entity** | **Yes** | `number.<device>_charge_limit` | **Yes (Auto-created)** |
-| **Battery Output / Discharge Limit Entity** | **Yes** | `number.<device>_output_limit` | **Yes (Auto-created)** |
-| **Battery Operating Mode Entity** | **Yes** | `select.<device>_operating_mode` | **Yes (Auto-created)** |
-| **Battery State of Charge (SOC) Sensor** | **Yes** | `sensor.<device>_battery_soc` | **Yes (Auto-created)** |
-| **Moving Average Filtered Sensor** | *Optional* | Your Filter Helper sensor (if created) or leave blank | Optional |
-| **Enable Helper** | *Optional* | `input_boolean` or `switch` to toggle automation on/off | Optional |
+Use the raw meter. A moving average introduces a lag and can combine pre-command grid readings with post-command battery power. V2 has no filtered input or automatic fallback. Tune the deadband and gain first.
 
-> [!TIP]
-> Each dropdown in the blueprint is filtered to `integration: zensync_lite`, so only the relevant entities belonging to your Zendure battery will appear in the selection list.
+| Report interval | Expected response |
+| --- | --- |
+| 1–5 s | Responsive, subject to battery sampling |
+| 5–15 s | Generally suitable |
+| 15–30 s | Usable with delayed load correction |
+| 30–60 s | Reduced responsiveness |
+| Over 60 s | Poor for dynamic loads |
 
-### Stabilization Parameters:
+The default 60 s grid age allows a 20 s meter some variation. Set the age above the normal reporting interval plus jitter. Home Assistant's `last_reported` includes repeated identical reports. A report timestamp can lag actual acquisition. The battery age uses the last successful local report, with a limit of three poll intervals. A pair must be within one battery poll interval plus two seconds. Startup, reconnect, re-enable and writes require fresh samples. After readback the controller waits two additional seconds before accepting a new pair.
 
-1. **`moving_average_sensor` (Optional Filter Sensor)**:
-   - Point to your newly created `sensor.grid_power_45s_moving_average`.
-   - If left blank, the automation uses the raw grid power sensor directly.
-2. **`update_interval_seconds` (Minimum Cooldown, Default: `15s`)**:
-   - Enforces a minimum pause between consecutive write commands.
-   - Set to `0` to disable cooldown and react on every update.
-3. **`min_change_watts` (Step Hysteresis, Default: `30W`)**:
-   - Only updates battery limits if the target power differs from the active limit by at least 30W.
-   - Set to `0` to disable and adjust on any change.
-4. **`deadband_watts` (Zero-Crossing Deadband, Default: `50W`)**:
-   - Prevents direction hunting when home consumption closely matches solar production near 0W.
+Grid and SOC changes, helper changes, startup, reload and a five-second watchdog request reconciliation. The queue holds one pending run and reads the latest state at execution. Each grid report is consumed at most once for regulation. Safety checks run independently.
 
----
+## Enable and troubleshooting
 
-## 5. Opting Out (Pure Reactive Mode)
+An optional enable helper defaults to stop on disable. The controller attempts to clear both limits and confirms readback. **Relinquish on disable** leaves settings in place for a deliberate handoff. Observation mode never writes. Turning off the automation itself prevents further actions, including a stop. A disconnected device may retain the last command.
 
-If you prefer instantaneous, unfiltered control without smoothing:
-- Leave **Moving Average Filter Sensor** blank.
-- Set **Minimum Update Cooldown** to `0`.
-- Set **Minimum Power Change Threshold** to `0`.
+Inspect the `decision` response in the automation trace or enable debug logs for `custom_components.zensync_lite.surplus`. Compare grid and battery ages, normalized grid, actual power, estimated surplus, target, limits, mode and the individual write steps. A confirmed limit is a setting. Check actual power separately.
 
-The automation will execute immediately upon every state change reported by your grid meter.
+- `invalid_grid` or `invalid_battery` requests zero limits when controls are readable. Check units, unavailable states, missing raw properties and the device's error or pass-through status.
+- `device_unreachable` or `unknown_controls` means the stop cannot be verified. Check the device directly. Failed transitions back off for 60 s. A mode change clears the limits before switching and waits for a new pair before applying power.
+- `awaiting_fresh_pair`, `sample_skew`, `cooldown` and `direction_dwell` explain deferred changes. Check the actual cadence and whether unchanged meter values are reported.
+- `uncommanded_charge` flags AC input materially above the active command. Check other writers, device schedules, low-SOC recovery and delayed telemetry. This cannot identify the cause by itself. Leave autonomous protection in place.
+- `different_owner` indicates another active automation or meter mapping. Stop or release the original owner before changing the mapping. Ownership is local to the running integration.
+
+For production comparison, collect several sunny and variable days at each available baseline cadence and filter setting. Use historical 120 s observations where available. Compare the old 20 s configuration, old raw control and validated v2 only in separate runs. Record SOC policy, firmware limits, solar production, grid import and export, AC power and write counts. Exclude periods without usable battery headroom from avoidable export. The 26 December change to 50% complicates discharge comparisons.

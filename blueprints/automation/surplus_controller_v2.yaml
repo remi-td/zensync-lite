@@ -1,0 +1,208 @@
+blueprint:
+  name: "ZenSync Lite: Solar Surplus Controller v2"
+  description: >
+    For verified AC-only SolarFlow 2400 AC / AC+ installations. Select the net grid
+    meter in W and the battery SOC sensor. Check the AC readings in observation
+    mode before allowing writes. Use only one controller per battery and meter.
+  domain: automation
+  homeassistant:
+    min_version: 2025.1.0
+  input:
+    grid_power_sensor:
+      name: Grid Power Sensor (Raw or Instantaneous)
+      description: Primary sensor reporting real-time home grid exchange in Watts (e.g. P1 port, Shelly 3EM).
+      selector:
+        entity:
+          domain: sensor
+          device_class: power
+    battery_soc_sensor:
+      name: Battery State of Charge (SOC) Sensor
+      description: >
+        The State of Charge sensor provided by your battery (e.g. sensor.<battery_name>_battery_soc).
+        Automatically created by the ZenSync Lite integration — no new entity creation is needed.
+      selector:
+        entity:
+          domain: sensor
+          device_class: battery
+          integration: zensync_lite
+    sign_convention:
+      name: Grid Sign Convention
+      description: How your grid meter reports energy flow.
+      default: "export_positive"
+      selector:
+        select:
+          options:
+            - label: "Export is Positive (+500W means sending power to grid / surplus)"
+              value: "export_positive"
+            - label: "Import is Positive (+500W means buying power from grid / deficit)"
+              value: "import_positive"
+    enable_switch:
+      name: Enable Helper (Optional)
+      description: Input boolean or switch to enable/disable automated surplus control.
+      default: ""
+      selector:
+        entity:
+          domain: [input_boolean, switch]
+    minimum_soc:
+      name: Minimum Discharge SOC (%)
+      description: Stop discharging when battery SOC reaches or falls below this threshold.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 50
+          step: 1
+          unit_of_measurement: "%"
+    maximum_soc:
+      name: Maximum Charge SOC (%)
+      description: Stop charging when battery SOC reaches or exceeds this threshold.
+      default: 95
+      selector:
+        number:
+          min: 70
+          max: 100
+          step: 1
+          unit_of_measurement: "%"
+    deadband_watts:
+      name: Power Deadband (W)
+      description: Ignore grid power fluctuations around 0W within this band to avoid direction hunting.
+      default: 50
+      selector:
+        number:
+          min: 10
+          max: 200
+          step: 10
+          unit_of_measurement: W
+    min_change_watts:
+      name: Minimum Power Change Threshold (W)
+      description: >
+        Only adjust battery charge or discharge limits if the target power differs from the battery's
+        current active limit by at least this amount. Suppresses micro-adjustments (e.g. changing 410W to 418W).
+        Set to 0 to disable and adjust on every change.
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 150
+          step: 5
+          unit_of_measurement: W
+    update_interval_seconds:
+      name: Minimum Update Cooldown (seconds)
+      description: >
+        Minimum time to wait between consecutive battery power adjustments. Prevents the battery's
+        internal relays and DC-DC converters from being bombarded by rapid 1-second meter writes.
+        Set to 0 to disable cooldown and adjust immediately.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 120
+          step: 5
+          unit_of_measurement: "s"
+    max_charge_watts:
+      name: Maximum Allowed Charge Power (W)
+      default: 1200
+      selector:
+        number:
+          min: 100
+          max: 3200
+          step: 100
+          unit_of_measurement: W
+    max_discharge_watts:
+      name: Maximum Allowed Discharge Power (W)
+      default: 800
+      selector:
+        number:
+          min: 100
+          max: 2400
+          step: 100
+          unit_of_measurement: W
+
+    observe:
+      name: Observation only
+      description: Record decisions without writing, including on disable.
+      default: true
+      selector:
+        boolean:
+    release:
+      name: Relinquish on disable
+      description: Leave limits untouched on disable. Otherwise stop both limits.
+      default: false
+      selector:
+        boolean:
+    grid_target:
+      name: Grid target (W, export positive)
+      default: 0
+      selector:
+        number:
+          min: -500
+          max: 500
+          step: 1
+    gain:
+      name: Correction gain
+      default: 1
+      selector:
+        number:
+          min: 0.1
+          max: 1
+          step: 0.1
+    max_grid_age:
+      name: Maximum grid report age (seconds)
+      default: 60
+      selector:
+        number:
+          min: 5
+          max: 300
+          step: 5
+    direction_dwell_seconds:
+      name: Minimum mode dwell (seconds)
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 180
+          step: 5
+
+trigger_variables:
+  enable_entity: !input enable_switch
+triggers:
+  - trigger: state
+    entity_id: !input grid_power_sensor
+  - trigger: state
+    entity_id: !input battery_soc_sensor
+  - trigger: template
+    value_template: "{{ enable_entity != '' and is_state(enable_entity, 'on') }}"
+  - trigger: template
+    value_template: "{{ enable_entity != '' and not is_state(enable_entity, 'on') }}"
+  - trigger: homeassistant
+    event: start
+  - trigger: event
+    event_type: automation_reloaded
+  - trigger: time_pattern
+    seconds: "/5"
+actions:
+  - action: zensync_lite.regulate_ac
+    response_variable: decision
+    data:
+      owner: "{{ this.entity_id }}"
+      battery: !input battery_soc_sensor
+      grid: !input grid_power_sensor
+      enable: !input enable_switch
+      observe: !input observe
+      release: !input release
+      minimum_soc: !input minimum_soc
+      maximum_soc: !input maximum_soc
+      max_charge_watts: !input max_charge_watts
+      max_discharge_watts: !input max_discharge_watts
+      deadband_watts: !input deadband_watts
+      min_change_watts: !input min_change_watts
+      update_interval_seconds: !input update_interval_seconds
+      direction_dwell_seconds: !input direction_dwell_seconds
+      grid_target: !input grid_target
+      gain: !input gain
+      max_grid_age: !input max_grid_age
+      sign_convention: !input sign_convention
+
+mode: queued
+max: 2
+max_exceeded: silent

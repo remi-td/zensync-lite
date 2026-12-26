@@ -35,7 +35,7 @@ We recommend assigning a **static DHCP reservation** to your Zendure battery in 
 4. Copy the surplus controller blueprint:
    ```bash
    mkdir -p /config/blueprints/automation/zensync_lite
-   cp blueprints/automation/surplus_controller.yaml /config/blueprints/automation/zensync_lite/
+   cp blueprints/automation/surplus_controller_v2.yaml /config/blueprints/automation/zensync_lite/
    ```
 5. Restart Home Assistant via **Settings > System > Restart**.
 

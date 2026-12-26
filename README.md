@@ -33,11 +33,11 @@ Your energy strategy (dynamic tariffs, solar forecasts, home surplus balancing, 
 ## 🌟 Key Features
 
 - ⚡ **100% Local HTTP First**: Communicates directly with the battery's embedded ZenSDK server (`GET /properties/report`, `POST /properties/write`). Blazing sub-40ms response times, zero cloud lag, and 100% functional during internet outages.
-- 🛡️ **Zero Flash Wear (`smartMode: 1`)**: Fast automation writes (e.g. solar surplus regulation every 10–30s) write directly to volatile MCU RAM by default, completely eliminating flash memory wear and premature hardware failure.
+- 🛡️ **Volatile writes**: The v2 controller requires volatile mode and sends `smartMode: 1` on every regulation write.
 - 🔒 **Readback Write Confirmation**: Control entities reflect confirmed hardware truth from readback verification, never optimistic assumptions. Features a multi-attempt grace window to accommodate physical relay switching times.
 - 🎯 **Dynamic Hardware Limit Clamping**: Sliders automatically adapt their upper bounds to physical inverter ratings reported by the unit (`chargeMaxLimit: 2400W`, `inverseMaxPower: 900W`).
 - 🔢 **Intelligent Calibration**: Seamlessly handles tenths-of-a-percent SOC scaling (`socSet: 1000` = 100%), centivolts, signed 16-bit 2's complement currents, and Kelvin temperatures.
-- ☀️ **Turnkey Surplus Blueprint**: Ships with a ready-to-use solar surplus controller blueprint for instant balancing with P1 meters, Shelly 3EM, or solar sensors.
+- ☀️ **Surplus feedback**: The v2 blueprint uses a signed net grid meter and verified AC power readings on SolarFlow 2400 AC and AC+ installations.
 - 🔄 **Stale State Preservation**: Temporary Wi-Fi dropouts do not wipe out your SOC or settings. Data is marked stale only after 3 consecutive missed polls, preserving last known values.
 - 👥 **Multi-Device Collision Proof**: Unique IDs strictly use hardware serial numbers (`zensync_lite_<serial>_<key>`), allowing multiple inverters on the same network without conflict.
 
@@ -72,7 +72,7 @@ Your energy strategy (dynamic tariffs, solar forecasts, home surplus balancing, 
 ### Option 2: Manual Installation
 
 1. Copy the [`custom_components/zensync_lite`](custom_components/zensync_lite) directory into your Home Assistant `/config/custom_components/zensync_lite` folder.
-2. *(Optional)* Copy the blueprint [`blueprints/automation/surplus_controller.yaml`](blueprints/automation/surplus_controller.yaml) into `/config/blueprints/automation/zensync_lite/`.
+2. *(Optional)* Copy the blueprint [`blueprints/automation/surplus_controller_v2.yaml`](blueprints/automation/surplus_controller_v2.yaml) into `/config/blueprints/automation/zensync_lite/`.
 3. Restart Home Assistant.
 
 ### Option 3: Local Docker Sandbox
@@ -200,20 +200,11 @@ target:
 
 ## ☀️ Solar Surplus Controller Blueprint
 
-ZenSync Lite includes a solar surplus automation blueprint (`blueprints/automation/surplus_controller.yaml`).
+ZenSync Lite 0.2.0 ships a versioned blueprint for AC-only SolarFlow 2400 AC and AC+ systems. Select a signed whole-home net grid sensor in watts and the battery SOC sensor. Observation mode is enabled by default. Verify the AC input and output readings before authorizing writes.
 
-### Features:
-- **Optional Moving Average Filter**: Smooths out choppy solar data and high-frequency appliance spikes (e.g. induction cooktop pulses, passing clouds) using an optional 30s–60s rolling average sensor.
-- **Update Cooldown Rate-Limiting**: Configurable pause between inverter writes (default `15s`) to protect relay contacts and give MCU control loops time to settle.
-- **Minimum Step Hysteresis**: Prevents micro-adjustments by only writing if target power changes by at least `30W`.
-- **Zero-Crossing Deadband**: Ignores small grid fluctuations around 0W (default `50W`) to prevent rapid flipping between charge and discharge.
-- **SOC Protection Caps**: Enforces user-configured minimum SOC discharge cutoffs and target SOC charge caps.
-- **100% Opt-Out Support**: Filter window, cooldown, and step thresholds can all be set to `0` for instantaneous, raw reactive tracking.
+The controller adds the measured battery contribution to the residual grid error. It enforces SOC and power limits and checks volatile write readback. Meter latency and load changes can still cause imports or exports. The legacy blueprint remains available for existing automations.
 
-> [!NOTE]
-> All battery controls (Charge Limit, Output Limit, Operating Mode, Battery SOC) are **automatically created by ZenSync Lite**. When configuring the blueprint, simply select these existing entities from the dropdowns — you do not need to create any helpers or template entities.
-
-See [**docs/SURPLUS_MANAGEMENT.md**](docs/SURPLUS_MANAGEMENT.md) for full configuration details and step-by-step filter helper setup.
+Read the [migration and commissioning guide](docs/SURPLUS_MANAGEMENT.md) and [validation report](docs/SURPLUS_VALIDATION.md) before switching.
 
 ---
 
@@ -222,7 +213,7 @@ See [**docs/SURPLUS_MANAGEMENT.md**](docs/SURPLUS_MANAGEMENT.md) for full config
 - [**Architecture & Safety Design**](docs/ARCHITECTURE.md): ZenSDK local API details, memory safety, write serialization, and conversion formulas.
 - [**Setup & Installation Guide**](docs/SETUP_GUIDE.md): Detailed installation walkthrough, EN 18031 guide, and network troubleshooting.
 - [**Entities & Services Reference**](docs/ENTITIES_AND_SERVICES.md): Complete catalog of entity keys, device classes, and action schemas.
-- [**Solar Surplus Management Guide**](docs/SURPLUS_MANAGEMENT.md): Step-by-step blueprint setup and advanced tariff automation examples.
+- [**Solar Surplus Management Guide**](docs/SURPLUS_MANAGEMENT.md): Blueprint migration, commissioning and troubleshooting.
 
 ---
 

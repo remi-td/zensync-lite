@@ -70,8 +70,8 @@ Writing configuration to embedded microcontrollers often commits values to EEPRO
 ### The Solution: Volatile MCU RAM Writes
 When `smartMode: 1` is supplied in `POST /properties/write`:
 - The MCU applies the power limits and mode changes directly into **active volatile RAM**.
-- The physical flash memory is **never touched**.
-- Power limits take effect immediately.
+- The protocol requests volatile storage. Readback confirms the setting, while storage behavior depends on firmware.
+- Physical response can lag the reported setting.
 - If the unit loses power or restarts, it reloads its baseline non-volatile settings from flash.
 
 `zensync_lite` automatically injects `smartMode: 1` into all automation writes by default. Users can toggle persistent/volatile modes via `switch.volatile_write_mode` or the options flow.
@@ -114,6 +114,12 @@ sequenceDiagram
     end
     Coord->>Lock: release()
 ```
+
+### AC regulation in 0.2.0
+
+The v2 blueprint owns scheduling, operating policy inputs and enable behavior. The local `regulate_ac` action evaluates one signed power correction under the same per-device lock as manual writes. Keeping the feedback calculation beside the readback allows a single coherent snapshot and avoids a second automation acting between transition steps. The action stores its last consumed meter report, settlement barrier, owner and retry deadline in memory. It requires no background worker or persistent helper.
+
+Polling is serialized separately. Each write must match a fresh property report. Missing fields and failed polls cannot confirm a write. The volatile directive may be absent from reports. An acknowledged setting only establishes the command. Actual AC power is separately sampled. Mode changes require verified neutral limits and a subsequent fresh pair before power is applied. See the [commissioning guide](SURPLUS_MANAGEMENT.md).
 
 ### Confirmation Grace Window
 Physical inverters take between 0.8s and 2.5s to switch internal relay states and update their RAM report buffer. `ZendureCoordinator` uses a multi-attempt confirmation loop (initial delay of 1.0s, followed by up to 2 retry attempts with 1.5s delay) before verifying match.
